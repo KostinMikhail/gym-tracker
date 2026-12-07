@@ -66,9 +66,9 @@ class GitHubBackup(
                     }
                 }
                 val now = clock()
-                client.putFile(config.repo, config.token, PATH, csv, commitMessage(now, rows.size))
+                val written = client.putFile(config.repo, config.token, PATH, csv, commitMessage(now, rows.size))
                 prefs.recordSuccess(hash, now, rows.size)
-                Outcome.UPLOADED
+                if (written) Outcome.UPLOADED else Outcome.UNCHANGED
             }
         } catch (e: GitHubError) {
             prefs.recordError(e.kind.name)

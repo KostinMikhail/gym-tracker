@@ -1,5 +1,6 @@
 package com.gym.tracker.backup
 
+import com.gym.tracker.domain.backup.HistoryCsvExporter
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -74,11 +75,14 @@ class GitHubClient(
     /**
      * Записывает файл целиком: GET → текущий sha (404 — файла ещё нет), PUT нового содержимого с этим sha.
      * При 409/422 (sha устарел) — один повтор с заново полученным sha.
+     * Возвращает false, если GitHub уже подтвердил то же содержимое по SHA.
      */
-    fun putFile(repo: String, token: String, path: String, content: String, message: String) {
+    fun putFile(repo: String, token: String, path: String, content: String, message: String): Boolean {
+        val contentSha = HistoryCsvExporter.gitBlobSha(content)
         val base64 = Base64.getEncoder().encodeToString(content.toByteArray(Charsets.UTF_8))
         var sha = fileSha(repo, token, path)
         repeat(2) { attempt ->
+            if (sha == contentSha) return false
             val body = Json.encodeToString(PutRequest.serializer(), PutRequest(message, base64, sha))
             val request = authorized(contentsUrl(repo, path), token)
                 .put(body.toRequestBody(JSON))
@@ -90,7 +94,7 @@ class GitHubClient(
                     else -> throw errorFor(r)
                 }
             }
-            if (!conflict) return
+            if (!conflict) return true
             if (attempt == 0) sha = fileSha(repo, token, path)
         }
         throw GitHubError(GitHubError.Kind.CONFLICT)
@@ -145,11 +149,15 @@ class GitHubClient(
     private fun contentsUrl(repo: String, path: String): HttpUrl =
         repoUrl(repo).addPathSegment("contents").addPathSegments(path).build()
 
-    private fun authorized(url: HttpUrl, token: String): Request.Builder = Request.Builder()
-        .url(url)
-        .header("Authorization", "Bearer $token")
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
+    private fun authorized(url: HttpUrl, token: String): Request.Builder {
+        // OkHttp отклоняет такие символы и может включить значение заголовка в исключение.
+        if (token.isEmpty() || token.any { it !in '!'..'~' }) throw GitHubError(GitHubError.Kind.BAD_TOKEN)
+        return Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+    }
 
     @Serializable
     private data class RepoInfo(val permissions: Permissions? = null)

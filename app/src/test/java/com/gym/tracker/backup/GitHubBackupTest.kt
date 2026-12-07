@@ -147,6 +147,44 @@ class GitHubBackupTest {
     }
 
     @Test
+    fun malformedTokenFailsWithoutChangingTheWorkoutAndCanBeCorrected() = runTest {
+        val originalRows = rows.toList()
+        prefs.setConfig("me/gym-data", "test\ntoken")
+
+        assertEquals(GitHubBackup.Outcome.FAILED, backup.upload(verifyRemote = true))
+        assertEquals(GitHubError.Kind.BAD_TOKEN.name, prefs.status.first().errorCode)
+        assertNull(prefs.status.first().lastUploadAt)
+        assertEquals(0, server.requestCount)
+        assertEquals(originalRows, rows)
+
+        prefs.setConfig("me/gym-data", "tok")
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(MockResponse().setResponseCode(201))
+        assertEquals(GitHubBackup.Outcome.UPLOADED, backup.upload(verifyRemote = true))
+        assertEquals(1, prefs.status.first().lastCount)
+        assertNull(prefs.status.first().errorCode)
+        assertEquals(originalRows, rows)
+    }
+
+    @Test
+    fun retrySkipsPutWhenThePreviousWriteIsAlreadyVisible() = runTest {
+        prefs.setConfig("me/gym-data", "tok")
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(MockResponse().setResponseCode(502))
+
+        assertEquals(GitHubBackup.Outcome.RETRY, backup.upload(verifyRemote = true))
+        assertNull(prefs.lastUploadedHash())
+
+        val csv = HistoryCsvExporter.build(rows)
+        server.enqueue(ok("""{"sha":"${HistoryCsvExporter.gitBlobSha(csv)}"}"""))
+        server.enqueue(ok()) // Ответ на лишний PUT, если защита от повторной записи сломана.
+        assertEquals(GitHubBackup.Outcome.UNCHANGED, backup.upload(verifyRemote = true))
+        assertEquals(3, server.requestCount)
+        assertEquals(HistoryCsvExporter.sha256(csv), prefs.lastUploadedHash())
+        assertNull(prefs.status.first().errorCode)
+    }
+
+    @Test
     fun tokenIsStoredOnlyEncrypted() = runTest {
         prefs.setConfig(" me/gym-data ", " github_pat_SECRET ")
         assertEquals(BackupPreferences.Config("me/gym-data", "github_pat_SECRET"), prefs.config.first())

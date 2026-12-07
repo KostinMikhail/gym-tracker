@@ -116,6 +116,17 @@ class GitHubClientTest {
     }
 
     @Test
+    fun malformedTokensAreRejectedBeforeAnyRequest() {
+        for (token in listOf("test\ntoken", "test\u200Btoken", "test token")) {
+            expectError(GitHubError.Kind.BAD_TOKEN) { client.checkAccess("me/gym-data", token) }
+            expectError(GitHubError.Kind.BAD_TOKEN) {
+                client.putFile("me/gym-data", token, "history.csv", "x", "m")
+            }
+        }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
     fun checkAccessRequiresPush() {
         server.enqueue(
             json(200, """{"full_name":"me/gym-data","permissions":{"admin":false,"push":true,"pull":true}}""")
