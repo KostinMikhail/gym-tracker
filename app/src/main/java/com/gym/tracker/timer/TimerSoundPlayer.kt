@@ -30,6 +30,7 @@ class TimerSoundPlayer(context: Context) {
 
     private val pool = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(attributes).build()
     private val bell = pool.load(context, R.raw.timer_bell, 1)
+    private val doubleBell = pool.load(context, R.raw.timer_double_bell, 1)
     private val knock = pool.load(context, R.raw.timer_knock, 1)
 
     private val audioManager = context.getSystemService(AudioManager::class.java)
@@ -52,19 +53,21 @@ class TimerSoundPlayer(context: Context) {
     fun play(signal: TimerSignal) {
         // Новый сигнал заменяет недоигранный (фокус не отпускается между ними).
         handler.removeCallbacksAndMessages(token)
-        val (sample, times, tailMs) = when (signal) {
-            TimerSignal.BELL -> Triple(bell, BELL_1, BELL_TAIL_MS)
-            TimerSignal.DOUBLE_BELL -> Triple(bell, BELL_2, BELL_TAIL_MS)
-            TimerSignal.TRIPLE_BELL -> Triple(bell, BELL_3, BELL_TAIL_MS)
-            TimerSignal.KNOCKS -> Triple(knock, KNOCKS_3, KNOCK_TAIL_MS)
+        val (sample, times, durationMs) = when (signal) {
+            TimerSignal.BELL -> Triple(bell, BELL_1, 2_250L)
+            TimerSignal.DOUBLE_BELL -> Triple(doubleBell, BELL_2, 2_700L)
+            TimerSignal.TRIPLE_BELL -> Triple(doubleBell, BELL_3, 3_076L)
+            TimerSignal.KNOCKS -> Triple(knock, KNOCKS_3, 1_120L)
         }
         if (!hasFocus) hasFocus = audioManager.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         val start = SystemClock.uptimeMillis()
-        times.forEach { at ->
-            handler.postAtTime({ playSample(sample) }, token, start + at)
+        // Двойной звонок и три стука уже записаны целиком. В финале добавляем третий удар.
+        playSample(sample)
+        if (signal == TimerSignal.TRIPLE_BELL) {
+            handler.postAtTime({ playSample(bell) }, token, start + BELL_3.last())
         }
         vibrate(times, if (signal == TimerSignal.KNOCKS) KNOCK_VIBRATION_MS else BELL_VIBRATION_MS)
-        handler.postAtTime({ abandonFocus() }, token, start + times.last() + tailMs)
+        handler.postAtTime({ abandonFocus() }, token, start + durationMs)
     }
 
     private fun playSample(sample: Int) {
@@ -117,13 +120,9 @@ class TimerSoundPlayer(context: Context) {
 
     private companion object {
         val BELL_1 = listOf(0L)
-        val BELL_2 = listOf(0L, 450L)
-        val BELL_3 = listOf(0L, 450L, 900L)
-
-        /** Три стука с интервалом ~0,35 с. */
-        val KNOCKS_3 = listOf(0L, 350L, 700L)
-        const val BELL_TAIL_MS = 5_100L
-        const val KNOCK_TAIL_MS = 250L
+        val BELL_2 = listOf(0L, 413L)
+        val BELL_3 = listOf(0L, 413L, 826L)
+        val KNOCKS_3 = listOf(0L, 328L, 658L)
         const val BELL_VIBRATION_MS = 250L
         const val KNOCK_VIBRATION_MS = 70L
     }
